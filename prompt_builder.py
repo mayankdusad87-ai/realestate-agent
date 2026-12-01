@@ -39,7 +39,7 @@ def build_prompt(
     comp_list = (
         ", ".join(all_competitors)
         if all_competitors
-        else "Not specified - identify likely nearby projects from the SOURCES only"
+        else f"Not specified - discover comparable projects located in {micromarket} from the SOURCES only"
     )
     cfg_parts = (
         [c.strip() for c in our_configs.split(",") if c.strip()]
@@ -122,6 +122,24 @@ GROUNDING RULES - follow exactly:
    below only team corrections. A figure they support is "[verified: RERA]". Prefer RERA over
    ordinary web sources, and quote registration numbers exactly when present.
 
+COMPETITOR SELECTION RULES - a competitor must be a real, named project that a buyer
+of {proj} would actually compare it with:
+A. SAME MICRO-MARKET: include a discovered project ONLY if a SOURCE places it in
+   {micromarket} (its address/locality is stated as {micromarket}). Projects elsewhere
+   in {city} - including neighbouring localities - are NOT competitors; leave them out
+   entirely. Projects named by the team are always included.
+B. COMPARABLE: same product type ({product_type}), overlapping configurations
+   ({our_configs or 'similar BHK mix'}) and a similar segment / price band
+   ({our_target_segment or 'infer from the micro-market average'}). Drop projects that
+   are clearly a different product (plots vs apartments, commercial vs residential) or
+   a far-off price band (e.g. ultra-luxury vs mid-segment).
+C. NO PLACEHOLDERS: never write rows like "Unnamed project", "Generic {micromarket}
+   project" or "Various developers". If the SOURCES support fewer than 2 qualifying
+   projects, list only those and say plainly in section_2 that more comparable
+   projects in {micromarket} could not be confirmed from the sources.
+D. Prefer under-construction / new-launch projects over long-delivered ones, since
+   they compete for the same buyers at the same time as {proj}.
+
 OUTPUT: Return a SINGLE JSON object and nothing else. No markdown fences, no commentary.
 Use EXACTLY these keys, each mapping to a markdown string:
   "section_1", "section_2", "section_3", "section_4", "section_5", "section_6"
@@ -142,8 +160,10 @@ section_1 (MARKET SNAPSHOT):
 - Primary buyer: [profile, income bracket, end-use vs investment] <tag>
 - YoY price appreciation: <%> <tag>
 
-section_2 (COMPETITOR DEEP-DIVE) - for EACH project (named + any found in SOURCES):
+section_2 (COMPETITOR DEEP-DIVE) - for EACH qualifying project (named + found in SOURCES):
 **[Project Name] - [Developer]**
+- Location: <locality as stated in the source> <tag>
+- Why comparable: [config / segment / price-band overlap with {proj}, one line]
 - Configurations: <X BHK (carpet sqft)> <tag>
 - Pricing: <INR/sqft | all-in Cr> <tag>
 - Stage: [Under Construction / Ready / New Launch] <tag>
@@ -154,11 +174,13 @@ Then:
 **Market Pricing Band:** budget | mid | premium INR/sqft <tag>
 **Dominant payment scheme:** [structure] <tag>
 
-section_3 (COMPARISON TABLE) - a markdown table, one row per project:
-| Project | Developer | Config | Carpet (sqft) | INR/sqft | All-in Price | Stage | Basis |
-|---|---|---|---|---|---|---|---|
-Put the source tag (e.g. S3 / estimated / unknown) in the Basis column. Use "unknown" in any
-cell the sources do not support - do not fill cells with invented numbers.
+section_3 (COMPARISON TABLE) - a markdown table, one row per qualifying project:
+| Project | Developer | Location | Config | Carpet (sqft) | INR/sqft | All-in Price | Stage | Basis |
+|---|---|---|---|---|---|---|---|---|
+Location = the locality the source gives for the project (must be {micromarket} for any
+project not named by the team). Put the source tag (e.g. S3 / estimated / unknown) in the
+Basis column. Use "unknown" in any cell the sources do not support - do not fill cells
+with invented numbers.
 
 section_4 (PRICING STRATEGY FOR {proj}):
 - Recommended launch INR/sqft: <value> - justify vs nearest competitors (cite their tags)
@@ -279,6 +301,7 @@ def extract_table_rows(section3: str) -> list[dict]:
     idx = {
         "project": _find_col(headers, "project"),
         "developer": _find_col(headers, "developer"),
+        "location": _find_col(headers, "location", "locality"),
         "config": _find_col(headers, "config"),
         "carpet": _find_col(headers, "carpet"),
         "price_sqft": _find_col(headers, "/sqft", "₹/sqft", "per sqft", "price"),
@@ -302,6 +325,7 @@ def extract_table_rows(section3: str) -> list[dict]:
             {
                 "project": project,
                 "developer": get("developer"),
+                "location": get("location"),
                 "config": get("config"),
                 "carpet": get("carpet"),
                 "price_sqft": get("price_sqft"),
@@ -311,6 +335,32 @@ def extract_table_rows(section3: str) -> list[dict]:
             }
         )
     return rows
+
+
+TABLE_COLUMNS = [
+    ("project", "Project"),
+    ("developer", "Developer"),
+    ("location", "Location"),
+    ("config", "Config"),
+    ("carpet", "Carpet (sqft)"),
+    ("price_sqft", "INR/sqft"),
+    ("all_in", "All-in Price"),
+    ("stage", "Stage"),
+    ("basis", "Basis"),
+]
+
+
+def rows_to_markdown(rows: list[dict]) -> str:
+    """Render comparison rows back into the section_3 markdown table."""
+    if not rows:
+        return ""
+    head = "| " + " | ".join(label for _, label in TABLE_COLUMNS) + " |"
+    sep = "|" + "---|" * len(TABLE_COLUMNS)
+    body = [
+        "| " + " | ".join((r.get(k) or "").replace("|", "/") for k, _ in TABLE_COLUMNS) + " |"
+        for r in rows
+    ]
+    return "\n".join([head, sep, *body])
 
 
 def verified_rows(rows: list[dict]) -> list[dict]:

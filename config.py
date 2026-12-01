@@ -28,9 +28,9 @@ SERPAPI_TIMEOUT = 20
 
 # Fetching the actual pages behind the top results (not just Google snippets).
 PAGE_FETCH_ENABLED = True
-MAX_PAGES_TO_FETCH = 6          # unique URLs fetched across all queries (bounds runtime)
+MAX_PAGES_TO_FETCH = 8          # unique URLs fetched (in parallel), highest-priority first
 PAGE_FETCH_TIMEOUT = 8          # seconds per page
-PAGE_TEXT_CHAR_LIMIT = 1200     # chars of extracted text kept per page
+PAGE_TEXT_CHAR_LIMIT = 700      # chars of fact-bearing passages kept per page
 PAGE_FETCH_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -39,6 +39,7 @@ PAGE_FETCH_USER_AGENT = (
 # Char budget for the sources block in the prompt. Kept small so the input leaves
 # enough of the TPM budget for the output; raise it on a paid Groq tier.
 LIVE_DATA_SNIPPET_LIMIT = 4500
+SOURCES_PROMPT_RESERVE = 700     # part of that budget kept free for the RERA findings block
 LIVE_DATA_DISPLAY_LIMIT = 6000   # char budget for the "raw data" expander in the UI
 MAX_COMPETITORS = 5
 MAX_MEMORY_FACTS = 20            # cap remembered facts injected into the prompt (bounds tokens)

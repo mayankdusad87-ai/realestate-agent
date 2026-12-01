@@ -147,9 +147,12 @@ def _table(prs, micromarket, city, content, project_name, page):
     if len(rows) >= 2:
         headers = rows[0]
         data_rows = rows[1:9]
-        n_cols = min(len(headers), 8)
+        n_cols = min(len(headers), 9)
         n_rows = len(data_rows) + 1
-        raw_w = [1.7, 1.4, 0.85, 1.0, 0.95, 1.1, 0.85, 1.7][:n_cols]
+        if n_cols == 9:  # Project | Developer | Location | Config | Carpet | INR/sqft | All-in | Stage | Basis
+            raw_w = [1.6, 1.2, 1.1, 0.8, 0.9, 0.9, 1.0, 0.85, 1.2]
+        else:
+            raw_w = [1.7, 1.4, 0.85, 1.0, 0.95, 1.1, 0.85, 1.7][:n_cols]
         scale = 9.3 / sum(raw_w)
         col_w = [w * scale for w in raw_w]
         rh = min(Inches(0.48), Inches(5.5 / n_rows))

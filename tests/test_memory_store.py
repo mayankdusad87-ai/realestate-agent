@@ -66,6 +66,46 @@ def test_format_memory_block():
     assert "market / YoY: 9%" in corr
 
 
+def test_memory_is_scoped_to_micromarket():
+    db = _tmp_db()
+    memory_store.remember_projects(
+        "Mumbai", [{"project": "Oberoi Esquire", "basis": "S1"}], db_path=db, micromarket="Goregaon West"
+    )
+    memory_store.remember_projects(
+        "Mumbai", [{"project": "Lodha Palava", "basis": "S2"}], db_path=db, micromarket="Dombivli"
+    )
+    mem, _ = memory_store.format_memory_block("Mumbai", db_path=db, micromarket="goregaon west")
+    assert "Oberoi Esquire" in mem and "Lodha Palava" not in mem
+    # sidebar view (no micromarket) still lists the whole city
+    assert len(memory_store.recall_projects("Mumbai", db_path=db)) == 2
+
+
+def test_old_rows_without_micromarket_are_not_injected():
+    db = _tmp_db()
+    memory_store.remember_projects("Mumbai", [{"project": "Old Row", "basis": "S1"}], db_path=db)
+    mem, _ = memory_store.format_memory_block("Mumbai", db_path=db, micromarket="Goregaon West")
+    assert mem == ""
+
+
+def test_migrates_db_created_before_micromarket_column():
+    import sqlite3
+    db = _tmp_db()
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        "CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, city TEXT NOT NULL,"
+        " project TEXT NOT NULL, developer TEXT DEFAULT '', config TEXT DEFAULT '',"
+        " carpet TEXT DEFAULT '', price_sqft TEXT DEFAULT '', all_in TEXT DEFAULT '',"
+        " stage TEXT DEFAULT '', basis TEXT DEFAULT '', source_url TEXT DEFAULT '',"
+        " updated_at REAL NOT NULL, UNIQUE(city, project));"
+    )
+    conn.close()
+    n = memory_store.remember_projects(
+        "Mumbai", [{"project": "X", "basis": "S1"}], db_path=db, micromarket="Goregaon West"
+    )
+    assert n == 1
+    assert memory_store.recall_projects("Mumbai", db_path=db, micromarket="Goregaon West")
+
+
 def test_empty_city_returns_empty():
     db = _tmp_db()
     mem, corr = memory_store.format_memory_block("Nowhere", db_path=db)
