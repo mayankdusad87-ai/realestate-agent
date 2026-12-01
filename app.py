@@ -28,11 +28,13 @@ from config import (
 import memory_store
 from sources import build_authoritative_block
 from data_fetcher import fetch_live_data
+from locality import filter_rows_to_locality
 from ppt.generator import generate_ppt
 from prompt_builder import (
     build_prompt,
     extract_table_rows,
     parse_response,
+    rows_to_markdown,
     sections_to_text,
     verified_rows,
 )
@@ -194,7 +196,8 @@ if run:
             st.write(
                 f"Queries run: {stats['queries']} \u00b7 sources found: {stats['sources']} "
                 f"\u00b7 pages read: {stats['pages_fetched']} "
-                f"\u00b7 sent to AI: {stats.get('sources_in_prompt', 0)}"
+                f"\u00b7 sent to AI: {stats.get('sources_in_prompt', 0)} "
+                f"\u00b7 outside {micromarket}, skipped: {stats.get('off_locality_dropped', 0)}"
             )
             if live["live_ok"]:
                 status.update(label="\u2705 Live data fetched!", state="complete")
@@ -236,10 +239,15 @@ if run:
         with st.expander("\U0001f4c4 View raw data fetched from web"):
             st.text(live_data[:LIVE_DATA_DISPLAY_LIMIT] if live_data else "No live data.")
 
-        memory_data, corrections_data = memory_store.format_memory_block(city)
+        memory_data, corrections_data = memory_store.format_memory_block(
+            city, micromarket=micromarket
+        )
         if memory_data:
             n_mem = len(memory_data.strip().splitlines())
-            st.caption(f"\U0001f9e0 Grounding in {n_mem} remembered fact(s) from prior runs in {city}.")
+            st.caption(
+                f"\U0001f9e0 Grounding in {n_mem} remembered project(s) from prior runs in "
+                f"{micromarket}, {city}."
+            )
         if corrections_data:
             st.caption("\U0001f4cc Applying your saved team corrections (authoritative).")
 
@@ -298,14 +306,30 @@ if run:
             missing = [n for n in ("1", "2", "3", "4", "5", "6") if n not in sections_dict]
             st.warning(f"\u26a0\ufe0f Sections {', '.join(missing)} were not generated. Try re-running.")
 
+        # Competitors must be from this micro-market: drop table rows the AI placed
+        # elsewhere (or gave placeholder names), and rebuild the table without them
+        # so the tab, the PPT and the TXT download all show the same projects.
+        table_rows = extract_table_rows(sections_dict.get("3", ""))
+        removed_rows = []
+        if table_rows:
+            table_rows, removed_rows = filter_rows_to_locality(
+                table_rows, micromarket, all_competitors
+            )
+            if removed_rows:
+                sections_dict["3"] = rows_to_markdown(table_rows) or (
+                    f"_No comparable projects in {micromarket} could be confirmed from the "
+                    "sources. Name known competitors above and re-run._"
+                )
+
         report_text = sections_to_text(sections_dict) or (result or "")
 
         # Phase 1: remember the verified competitor rows so future runs build on them.
         try:
-            table_rows = extract_table_rows(sections_dict.get("3", ""))
             to_store = verified_rows(table_rows)
             if to_store:
-                stored = memory_store.remember_projects(city, to_store)
+                stored = memory_store.remember_projects(
+                    city, to_store, micromarket=micromarket
+                )
                 if stored:
                     st.caption(
                         f"\U0001f9e0 Saved {stored} verified project(s) to memory for {city} — "
@@ -331,10 +355,16 @@ if run:
         with tab2:
             st.markdown(_show("2"))
         with tab3:
-            _cmp_rows = extract_table_rows(sections_dict.get("3", ""))
+            _cmp_rows = table_rows
+            if removed_rows:
+                st.caption(
+                    f"\U0001f4cd Left out {len(removed_rows)} project(s) not confirmed to be in "
+                    f"{micromarket}: " + ", ".join(r["project"] for r in removed_rows)
+                )
             if _cmp_rows:
                 _cols = {
-                    "project": "Project", "developer": "Developer", "config": "Config",
+                    "project": "Project", "developer": "Developer", "location": "Location",
+                    "config": "Config",
                     "carpet": "Carpet (sqft)", "price_sqft": "₹/sqft", "all_in": "All-in",
                     "stage": "Stage", "basis": "Basis",
                 }

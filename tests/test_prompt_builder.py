@@ -164,3 +164,22 @@ def test_sections_to_text_roundtrip():
     assert "SECTION_3: COMPETITOR COMPARISON TABLE" in text
     # sections not present are skipped
     assert "SECTION_2" not in text
+
+
+def test_rows_to_markdown_roundtrip_with_location():
+    from prompt_builder import rows_to_markdown
+    rows = [{"project": "Oberoi Esquire", "developer": "Oberoi", "location": "Goregaon West",
+             "config": "3 BHK", "carpet": "1,250", "price_sqft": "32,000", "all_in": "4 Cr",
+             "stage": "UC", "basis": "S1"}]
+    back = extract_table_rows(rows_to_markdown(rows))
+    assert back == rows
+
+
+def test_ppt_handles_nine_column_table():
+    from ppt.generator import generate_ppt
+    from prompt_builder import rows_to_markdown
+    row = {"project": "P", "developer": "D", "location": "Goregaon West", "config": "2 BHK",
+           "carpet": "700", "price_sqft": "30,000", "all_in": "2 Cr", "stage": "UC", "basis": "S1"}
+    buf = generate_ppt({"3": rows_to_markdown([row])}, "Goregaon West", "Mumbai",
+                       "Residential", "X", "2BHK", "Immediate (0-3 months)")
+    assert buf.getbuffer().nbytes > 0

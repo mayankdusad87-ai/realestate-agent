@@ -69,9 +69,45 @@ def test_extract_relevant_text_empty_when_no_facts():
     assert extract_relevant_text("Home About Contact Careers " * 20) == ""
 
 
+def test_in_locality_sources_come_first():
+    a = _src(1, "projects", 0, 0)
+    a["in_locality"] = False
+    b = _src(2, "price", 3, 2)
+    b["in_locality"] = True
+    assert [s["id"] for s in prioritized_order([a, b])] == ["S2", "S1"]
+
+
+def test_queries_quote_the_micromarket():
+    qs = _build_queries("Goregaon West", "Mumbai", "Residential", [], "portal")
+    assert all('"Goregaon West"' in q for c, q in qs if c in ("projects", "price", "trend"))
+
+
 def test_listing_query_added_only_without_named_competitors():
     no_comp = _build_queries("Goregaon West", "Mumbai", "Residential", [], "portal")
     with_comp = _build_queries("Goregaon West", "Mumbai", "Residential", ["Oberoi Esquire"], "portal")
-    assert any("top projects in" in q for _, q in no_comp)
-    assert not any("top projects in" in q for _, q in with_comp)
+    assert any(q.startswith("top residential projects in") for _, q in no_comp)
+    assert not any(q.startswith("top ") for _, q in with_comp)
     assert sum(1 for c, _ in with_comp if c == "competitor") == 2
+
+
+def test_fetch_live_data_keeps_offlocality_projects_out_of_prompt(monkeypatch):
+    import data_fetcher
+
+    def fake_organic(query, key):
+        if "projects" in query and "top" not in query:
+            return [
+                {"link": "https://a.com/goregaon-west/oberoi", "title": "Oberoi Esquire",
+                 "snippet": "3 BHK in Goregaon West at Rs 32,000 per sq ft"},
+                {"link": "https://b.com/dombivli/palava", "title": "Lodha Palava",
+                 "snippet": "2 BHK in Dombivli at Rs 9,000 per sq ft"},
+            ], ""
+        return [], ""
+
+    monkeypatch.setattr(data_fetcher, "_fetch_organic", fake_organic)
+    monkeypatch.setattr(data_fetcher, "_fetch_page_text", lambda url: "")
+    out = data_fetcher.fetch_live_data.__wrapped__(
+        "Goregaon West", "Mumbai", "Residential", (), "key"
+    )
+    assert "Oberoi Esquire" in out["text"]
+    assert "Lodha Palava" not in out["text"]
+    assert out["stats"]["off_locality_dropped"] >= 1

@@ -40,6 +40,7 @@ from config import (
     SERPAPI_URL,
     SOURCES_PROMPT_RESERVE,
 )
+from locality import source_in_locality
 
 # Query categories, in priority order for page fetching and for the prompt.
 # Lower number = more important for the competitor table.
@@ -60,22 +61,26 @@ def _build_queries(
     portal: str,
 ) -> list[tuple[str, str]]:
     """Return (category, query) pairs."""
+    # Quote the micro-market so Google returns pages about THAT locality, not
+    # the wider city or a similarly named neighbour.
+    mm = f'"{micromarket}"'
+    kind = product_type.lower()
     queries = [
-        ("price", f"property price per sqft {micromarket} {city} {product_type.lower()}"),
-        ("projects", f"new residential projects launch {micromarket} {city}"),
-        ("projects", f"ongoing under construction projects {micromarket} {city} BHK price carpet area"),
-        ("trend", f"real estate market trend {micromarket} {city} latest"),
+        ("price", f"property price per sqft {mm} {city} {kind}"),
+        ("projects", f"new {kind} projects launch in {mm} {city}"),
+        ("projects", f"ongoing under construction {kind} projects in {mm} {city} BHK price carpet area"),
+        ("trend", f"real estate market trend {mm} {city} latest"),
         ("rera", f"site:{portal} {micromarket} {city} registered project carpet area"),
-        ("rera", f"RERA registered projects {micromarket} {city} carpet area possession date"),
-        ("rera", f"RERA {city} {micromarket} project registration number possession date delayed"),
+        ("rera", f"RERA registered projects in {mm} {city} carpet area possession date"),
+        ("rera", f"RERA {city} {mm} project registration number possession date delayed"),
     ]
 
     named = competitors[:MAX_COMPETITORS]
     if not named:
         # Nothing named by the team: add a listing-style query so the model gets
-        # real project names to build the comparison table from.
+        # real project names from this micro-market to build the table from.
         queries.append(
-            ("projects", f"top projects in {micromarket} {city} developer price list 2 3 BHK")
+            ("projects", f"top {kind} projects in {mm} {city} developer price list 2 3 BHK")
         )
 
     for comp in named:
@@ -214,13 +219,15 @@ def _fetch_page_text(url: str) -> str:
 
 def prioritized_order(sources: list[dict]) -> list[dict]:
     """
-    Order sources for the prompt / page fetching: round-robin across queries
-    (every query's top hit before any query's second hit), and within each round
+    Order sources for the prompt / page fetching: sources that name the
+    micro-market first; then round-robin across queries (every query's top hit
+    before any query's second hit), and within each round
     competitor > projects > rera > price > trend.
     """
     return sorted(
         sources,
         key=lambda s: (
+            0 if s.get("in_locality", True) else 1,
             s.get("rank", 0),
             CATEGORY_PRIORITY.get(s.get("category", ""), 9),
             s.get("query_index", 0),
@@ -319,9 +326,17 @@ def fetch_live_data(
             )
             rank += 1
 
+    for s in sources:
+        s["in_locality"] = source_in_locality(s, micromarket)
+
     pages_fetched = 0
     if PAGE_FETCH_ENABLED:
-        targets = [s for s in prioritized_order(sources) if s["url"]][:MAX_PAGES_TO_FETCH]
+        # Only read pages that are about this micro-market (or a team-named competitor).
+        candidates = [
+            s for s in prioritized_order(sources)
+            if s["url"] and (s["in_locality"] or s["category"] == "competitor")
+        ]
+        targets = candidates[:MAX_PAGES_TO_FETCH]
         if targets:
             with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
                 texts = list(pool.map(_fetch_page_text, [s["url"] for s in targets]))
@@ -329,13 +344,27 @@ def fetch_live_data(
                 if text:
                     s["page_text"] = text
                     pages_fetched += 1
+        # A page read may reveal the locality the snippet did not mention.
+        for s in sources:
+            s["in_locality"] = s["in_locality"] or source_in_locality(s, micromarket)
+
+    # Discovered project / RERA results that never mention the micro-market are
+    # projects from elsewhere in the city - keep them out of the prompt so the
+    # model cannot pick them as competitors. Team-named competitors always stay.
+    off_locality = sum(
+        1 for s in sources if s["category"] in ("projects", "rera") and not s["in_locality"]
+    )
+    prompt_pool = [
+        s for s in sources
+        if s["in_locality"] or s["category"] in ("competitor", "price", "trend")
+    ]
 
     live_ok = any(s.get("snippet") or s.get("page_text") for s in sources)
 
     # Leave room for the RERA findings block that app.py prepends, so the prompt
     # builder's hard cut never chops off the tail of the sources.
     text, included_ids = (
-        pack_sources(sources, LIVE_DATA_SNIPPET_LIMIT - SOURCES_PROMPT_RESERVE)
+        pack_sources(prompt_pool, LIVE_DATA_SNIPPET_LIMIT - SOURCES_PROMPT_RESERVE)
         if live_ok
         else ("", [])
     )
@@ -355,6 +384,7 @@ def fetch_live_data(
             "sources": len(sources),
             "pages_fetched": pages_fetched,
             "sources_in_prompt": len(included_ids),
+            "off_locality_dropped": off_locality,
         },
         "errors": critical,
         "warnings": transient,
