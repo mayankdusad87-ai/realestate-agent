@@ -193,7 +193,8 @@ if run:
             stats = live["stats"]
             st.write(
                 f"Queries run: {stats['queries']} \u00b7 sources found: {stats['sources']} "
-                f"\u00b7 pages read: {stats['pages_fetched']}"
+                f"\u00b7 pages read: {stats['pages_fetched']} "
+                f"\u00b7 sent to AI: {stats.get('sources_in_prompt', 0)}"
             )
             if live["live_ok"]:
                 status.update(label="\u2705 Live data fetched!", state="complete")
@@ -205,7 +206,10 @@ if run:
         # Phase 1: prioritize authoritative (RERA) findings among the fetched sources.
         # Purely additive - if disabled or nothing found, live_data is unchanged.
         if ENABLE_RERA_SOURCE and live.get("sources"):
-            rera_block, rera_count = build_authoritative_block(live["sources"], city)
+            # Only cite sources the model can actually see in the prompt.
+            in_prompt = set(live.get("included_ids", []))
+            prompt_sources = [s for s in live["sources"] if s["id"] in in_prompt]
+            rera_block, rera_count = build_authoritative_block(prompt_sources, city)
             if rera_block:
                 live_data = rera_block + "\n\n" + live_data
                 st.caption(f"\U0001f3db️ {rera_count} RERA registry finding(s) prioritized as [verified: RERA].")
